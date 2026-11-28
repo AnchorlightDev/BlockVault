@@ -4,6 +4,7 @@ import dev.anchorlight.blockvault.BlockVault;
 import dev.anchorlight.blockvault.db.Database;
 import dev.anchorlight.blockvault.model.TargetEntry;
 import dev.anchorlight.blockvault.util.HeadUtil;
+import dev.anchorlight.blockvault.util.UnlockCap;
 import dev.anchorlight.blockvault.util.VaultUtil;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
@@ -99,6 +100,37 @@ public class SubmitCommand implements CommandExecutor {
     }
 
     /**
+     * Expand any container item (a shulker box with contents) into the items
+     * inside it, so a player can submit a packed shulker and have its contents
+     * counted. The emptied container is added to {@code emptied} to be handed
+     * back - we never consume the box itself. Items that aren't full containers
+     * pass through unchanged. One level deep: vanilla can't nest containers, and
+     * a shulker with contents is always a single unstackable item.
+     */
+    static java.util.List<ItemStack> unpackContainers(
+            java.util.List<ItemStack> given, java.util.List<ItemStack> emptied) {
+        java.util.List<ItemStack> out = new java.util.ArrayList<>();
+        for (ItemStack it : given) {
+            if (!hasContents(it)) {
+                out.add(it);
+                continue;
+            }
+            BlockStateMeta bsm = (BlockStateMeta) it.getItemMeta();
+            Container c = (Container) bsm.getBlockState();
+            for (ItemStack inside : c.getInventory().getContents()) {
+                if (inside == null || inside.getType() == Material.AIR || inside.getAmount() < 1) continue;
+                out.add(inside.clone());
+            }
+            c.getInventory().clear();
+            bsm.setBlockState(c);
+            ItemStack box = it.clone();
+            box.setItemMeta(bsm);
+            emptied.add(box);
+        }
+        return out;
+    }
+
+    /**
      * One of each block in the player's inventory that nobody has donated yet -
      * the quick way to bank every unlock you're carrying without giving up stacks.
      * The items leave the inventory first and go through the donation chest's
@@ -141,6 +173,19 @@ public class SubmitCommand implements CommandExecutor {
             return;
         }
 
+        // A shulker box (or any container) with contents: submit what's inside and
+        // keep the emptied box. The box type itself usually isn't a vault block, so
+        // handle this before the target lookup below.
+        if (hasContents(held)) {
+            java.util.List<ItemStack> emptied = new java.util.ArrayList<>();
+            java.util.List<ItemStack> inside = unpackContainers(java.util.List.of(held.clone()), emptied);
+            player.getInventory().setItemInMainHand(emptied.isEmpty() ? null : emptied.get(0));
+            plugin.tell(player, "§7Submitting the contents of your "
+                    + VaultUtil.formatMaterialName(held.getType()) + "…");
+            box.donate(player, inside, "hand");
+            return;
+        }
+
         Material type = held.getType();
         String material = type.getKey().getKey(); // lowercase registry id
         String pretty = VaultUtil.formatMaterialName(type);
@@ -155,13 +200,6 @@ public class SubmitCommand implements CommandExecutor {
                     + "come back when it does.");
             return;
         }
-        // A shulker box (or any container item) with contents would take its
-        // contents with it - refuse rather than destroy someone's stash.
-        if (hasContents(held)) {
-            plugin.tell(player, "§cEmpty the " + pretty + " first - its contents would be lost.");
-            return;
-        }
-
         int amount = held.getAmount();
         if (amountArg != null) {
             try {
@@ -194,11 +232,18 @@ public class SubmitCommand implements CommandExecutor {
         plugin.tell(player, "§7Donating " + quantity + "× " + pretty + "…");
 
         boolean featured = plugin.featured().doublesUnlock(material);
+        UnlockCap cap = UnlockCap.current(plugin);
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             Database.SubmitResult r = db.submit(material, player.getUniqueId(), player.getName(),
-                    quantity, firstPoints, profileJson, "hand", featured);
+                    quantity, firstPoints, profileJson, "hand", featured, entry.chapter(), cap);
 
             plugin.getServer().getScheduler().runTask(plugin, () -> {
+                if (r.outcome() == Database.SubmitOutcome.CAPPED) {
+                    box.returnItems(player, java.util.List.of(taken));
+                    plugin.tell(player, "§cYou've unlocked " + cap.limit() + " new blocks this week - that's the limit."
+                            + " §7It resets " + cap.resetText() + ". You can still donate to blocks that are already unlocked.");
+                    return;
+                }
                 if (r.outcome() != Database.SubmitOutcome.OK) {
                     box.returnItems(player, java.util.List.of(taken));
                     plugin.tell(player,
@@ -208,7 +253,8 @@ public class SubmitCommand implements CommandExecutor {
 
                 if (r.first()) {
                     plugin.tell(player, "§aYou unlocked " + pretty + "! §7(+" + r.points()
-                            + (r.points() == 1 ? " point)" : " points)"));
+                            + (r.points() == 1 ? " point)" : " points)")
+                            + (r.capUsed() > 0 ? " §8" + r.capUsed() + "/" + cap.limit() + " this week" : ""));
                     celebrate(player, entry.rarity());
                     if ("rare".equals(entry.rarity())) {
                         plugin.webhook().rareSubmission(material, player.getName(), r.points());

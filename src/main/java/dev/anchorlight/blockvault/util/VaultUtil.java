@@ -267,13 +267,16 @@ public class VaultUtil {
     }
 
     /**
-     * Second line of a niche label: the current top contributor, or an invitation.
-     * One short line in a light colour (billboard stays flat on the wall), so the
-     * whole label is exactly two lines: block name, then this.
+     * Lines below the block name on a niche label: the current top contributor
+     * and how many of this block it takes to overtake them, or an invitation to
+     * be the first. Ties keep the earliest donor, so the amount to take over is
+     * one more than the leader has given. The whole label is up to three lines:
+     * block name, top contributor, then the amount to take over.
      */
     public static String statusText(Database.TopDonor top) {
         if (top == null) return "§eBe the first!";
-        return "§eTop: §f" + top.name();
+        return "§eTop: §f" + top.name() + " §7(" + top.quantity() + ")"
+                + "\n§7" + (top.quantity() + 1) + " to take over";
     }
 
     /** "cut_sandstone" -> "Cut Sandstone", white. */

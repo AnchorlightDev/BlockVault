@@ -190,6 +190,19 @@ CREATE TABLE IF NOT EXISTS bv_contribution_log (
   KEY idx_ts (ts)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Pending "you lost the top spot" notices, delivered to a player on their next
+-- login. One row per (player, block) they were overtaken on; the overtaker's
+-- name is kept current. Cleared when delivered, or when the player reclaims top.
+CREATE TABLE IF NOT EXISTS bv_overtake_notice (
+  edition   VARCHAR(16)  NOT NULL,
+  uuid      BINARY(16)   NOT NULL,
+  material  VARCHAR(64)  NOT NULL,
+  by_name   VARCHAR(32)  NOT NULL,
+  at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (edition, uuid, material),
+  KEY idx_uuid (edition, uuid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ---------------------------------------------------------------- views
 CREATE OR REPLACE VIEW bv_progress AS
 SELECT t.edition,

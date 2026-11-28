@@ -1,6 +1,6 @@
 package dev.anchorlight.blockvault;
 
-import dev.anchorlight.StoneLib.config.ConfigUpdater;
+import dev.anchorlight.stonelib.config.ConfigUpdater;
 
 import dev.anchorlight.blockvault.bonus.FeaturedService;
 import dev.anchorlight.blockvault.chapter.ChapterService;

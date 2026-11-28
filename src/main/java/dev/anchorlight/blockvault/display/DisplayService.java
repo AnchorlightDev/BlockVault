@@ -306,7 +306,8 @@ public final class DisplayService {
                 .replace("{bonus}", String.valueOf(cfg.getInt("points.leader-bonus", 0)))
                 .replace("{featured}", featuredName())
                 .replace("{weekly}", String.valueOf(cfg.getInt("weekly-bonus.points-per-block", 2)))
-                .replace("{cap}", String.valueOf(cfg.getInt("weekly-bonus.cap-blocks", 10)));
+                .replace("{cap}", String.valueOf(cfg.getInt("weekly-bonus.cap-blocks", 10)))
+                .replace("{unlockcap}", String.valueOf(cfg.getInt("unlock-cap.per-week", 20)));
         text = org.bukkit.ChatColor.translateAlternateColorCodes('&', text);
         upsertBoard(block, "info", text, (float) cfg.getDouble("info-board.scale", 1.0));
     }

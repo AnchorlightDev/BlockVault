@@ -128,15 +128,26 @@ public final class QueryCommand implements CommandExecutor, TabCompleter {
                 : "§7  rarity §f" + e.rarity() + " §7· points §f" + pts
                   + " §7· chapter §f" + e.chapter() + " §7· section §f" + e.section());
         if (sealed) plugin.tell(sender, SEALED_NOTE);
+        java.util.UUID me = sender instanceof Player p ? p.getUniqueId() : null;
         if (!have) {
             plugin.tell(sender, "§e  still needed §7- the first donor earns " + pts + " points");
             return;
         }
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             List<Database.TopDonor> top = plugin.database().topDonorsOf(e.material(), 1);
-            plugin.getServer().getScheduler().runTask(plugin, () -> plugin.tell(sender,
-                    "§a  unlocked §7· head belongs to §f"
-                    + (top.isEmpty() ? "—" : top.get(0).name() + " §7(" + top.get(0).quantity() + " given)")));
+            boolean meOnTop = me != null && !top.isEmpty() && me.equals(top.get(0).uuid());
+            // Only look up the sender's own total when they aren't the head holder.
+            long mine = (me == null || meOnTop) ? 0 : plugin.database().myDonationOf(me, e.material());
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                plugin.tell(sender, "§a  unlocked §7· head belongs to §f"
+                        + (top.isEmpty() ? "—" : top.get(0).name() + " §7(" + top.get(0).quantity() + " given)")
+                        + (meOnTop ? " §a- that's you!" : ""));
+                if (mine > 0) {
+                    long gap = top.isEmpty() ? 0 : top.get(0).quantity() - mine;
+                    plugin.tell(sender, "§7  you've given §f" + mine
+                            + (gap >= 0 ? " §7· §f" + (gap + 1) + " §7more to take the head" : ""));
+                }
+            });
         });
     }
 

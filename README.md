@@ -116,6 +116,10 @@ heads, no item, not counted in the season total.
   ISO week in `bv_payout_run` so it is never paid twice - a restart over the payout
   time catches up without double-paying. A summary is broadcast and posted to
   Discord. Trigger or inspect with `/bvweekly`.
+- **Weekly unlock cap (`unlock-cap`).** Each player can unlock (be first to
+  submit) at most 20 blocks per week on floor 2 and up; the week resets Friday 8am
+  in the plugin timezone. Over-cap unlocks are refused and the items returned.
+  Donations to blocks already unlocked are never capped.
 - **Weekly featured block (`featured-block`).** One block (configurable count) is
   featured each week, rotated at the Friday payout, chosen from unlocked floors and
   favouring blocks with few or no contributions. While featured its unlock points

@@ -137,7 +137,7 @@ public final class ScheduleUtil {
     }
 
     /** The most recent {@code day} at {@code hour}:00 at or before {@code now}, in its zone. */
-    static ZonedDateTime latestWeekly(ZonedDateTime now, DayOfWeek day, int hour) {
+    public static ZonedDateTime latestWeekly(ZonedDateTime now, DayOfWeek day, int hour) {
         int back = (now.getDayOfWeek().getValue() - day.getValue() + 7) % 7;
         ZonedDateTime slot = now.minusDays(back).withHour(hour).withMinute(0).withSecond(0).withNano(0);
         return slot.isAfter(now) ? slot.minusWeeks(1) : slot;

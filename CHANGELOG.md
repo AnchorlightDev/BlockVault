@@ -5,6 +5,33 @@ All notable changes to BlockVault are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-11-14
+
+### Added
+
+- **Weekly unlock cap (`unlock-cap`).** Each player can unlock at most 20 blocks
+  per week on floor 2 and up. The week resets Friday 8am Sydney, when floors drop.
+  An unlock over the cap is refused and the items are handed back (by hand or via
+  the donation chest); donating to already-unlocked blocks is never limited.
+  Unlock messages show progress (e.g. `7/20 this week`). Config version 9.
+
+- **`/bvinfo` shows your own total.** On an unlocked block, if you've donated but
+  don't hold the head, you see how many you've given and how many more you'd need
+  to take the head. If you do hold it, the head line says so.
+
+### Changed
+
+- **Floors drop on Fridays at 8am.** Default `chapters` dates moved to Fridays at
+  8am Sydney (1 Jan, 26 Feb, 23 Apr, 18 Jun, 13 Aug 2027), matching the Drop
+  schedule, and the unlock cap now resets Friday 8am by default. The live
+  server keeps its own `config.yml`, so copy the new dates and `unlock-cap` day/hour
+  across.
+
+- **How-it-works board rewritten** to match the current rules: unlock, top
+  contributor, weekly Friday bonus, featured block and the weekly unlock limit.
+  New `{unlockcap}` placeholder. The live server keeps its own `info-board` lines,
+  so copy the new ones across.
+
 ## [1.3.0] - 2026-11-12
 
 ### Added
