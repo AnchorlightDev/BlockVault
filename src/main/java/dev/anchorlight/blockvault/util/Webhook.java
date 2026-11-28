@@ -11,8 +11,18 @@ import java.time.Duration;
 /**
  * Fire-and-forget Discord webhook for rare submissions and chapter unlocks.
  * Doubles as an off-server recovery log. No-op when no URL is configured.
+ * Messages are sent as rich embeds.
  */
 public final class Webhook {
+
+    // Embed accent colours (decimal RGB).
+    private static final int COLOR_RARE     = 0x4FC3F7; // diamond cyan
+    private static final int COLOR_FEATURED = 0xFFC107; // featured gold
+    private static final int COLOR_COMPLETE = 0x43A047; // complete green
+    private static final int COLOR_OPEN     = 0x1E88E5; // open blue
+    private static final int COLOR_FINISHED = 0x8E24AA; // season purple
+    private static final int COLOR_LEADER   = 0xFFD54F; // leaderboard gold
+    private static final int COLOR_PAYOUT   = 0x5865F2; // payout blurple
 
     private final BlockVault plugin;
     private final HttpClient http = HttpClient.newBuilder()
@@ -28,22 +38,24 @@ public final class Webhook {
     }
 
     public void rareSubmission(String material, String player, int points) {
-        send("💎 **" + escape(player) + "** donated a rare block: `"
-                + escape(material) + "` (+" + points + " points)");
+        sendEmbed(COLOR_RARE, "💎 Rare block donated",
+                "**" + escape(player) + "** donated a rare block: `"
+                        + escape(material) + "` (+" + points + " points)");
     }
 
     /** A featured block was picked automatically (no payout ran to announce it). */
     public void featuredBlock(String names) {
-        send("⭐ **This week's featured block: " + escape(names) + "** - double unlock points, "
-                + "and its top contributor earns extra at the weekly payout.");
+        sendEmbed(COLOR_FEATURED, "⭐ This week's featured block: " + escape(names),
+                "Double unlock points, and its top contributor earns extra at the weekly payout.");
     }
 
     public void chapterCompleted(int chapter, String title) {
-        send("✅ **Chapter " + chapter + " — " + escape(title) + "** is complete! Every block on that floor has been given.");
+        sendEmbed(COLOR_COMPLETE, "✅ Chapter " + chapter + " — " + escape(title) + " is complete!",
+                "Every block on that floor has been given.");
     }
 
     public void chapterOpened(int chapter, String title) {
-        send("🔓 **Chapter " + chapter + " — " + escape(title) + "** is now open!");
+        sendEmbed(COLOR_OPEN, "🔓 Chapter " + chapter + " — " + escape(title) + " is now open!", null);
     }
 
     /** The season has been finished (read-only) and leader bonuses paid. */
@@ -52,8 +64,8 @@ public final class Webhook {
                 ? " Paid **" + points + "** bonus points to **" + leaders + "** block leaders across **"
                   + blocksLed + "** blocks."
                 : "";
-        send("🏁 **The vault is finished.** It is now read-only." + paid
-                + " Thanks to everyone who took part!");
+        sendEmbed(COLOR_FINISHED, "🏁 The vault is finished.",
+                "It is now read-only." + paid + " Thanks to everyone who took part!");
     }
 
     /**
@@ -62,14 +74,15 @@ public final class Webhook {
      */
     public void dailyLeaderboard(String heading, java.util.List<dev.anchorlight.blockvault.db.Database.LeaderRow> rows) {
         if (rows == null || rows.isEmpty()) return;
-        StringBuilder sb = new StringBuilder("🏆 **" + escape(heading) + "**");
+        StringBuilder sb = new StringBuilder();
         int i = 1;
         for (dev.anchorlight.blockvault.db.Database.LeaderRow r : rows) {
-            sb.append('\n').append(medal(i++)).append(' ').append(escape(r.name()))
+            if (i > 1) sb.append('\n');
+            sb.append(medal(i++)).append(' ').append("**").append(escape(r.name())).append("**")
                     .append(" — ").append(r.points()).append(" pts, ")
                     .append(r.blocks()).append(" blocks");
         }
-        send(sb.toString());
+        sendEmbed(COLOR_LEADER, "🏆 " + escape(heading), sb.toString());
     }
 
     /**
@@ -77,11 +90,14 @@ public final class Webhook {
      * Discord markdown); they are escaped and posted under the heading.
      */
     public void weeklyPayout(String heading, java.util.List<String> bodyLines) {
-        StringBuilder sb = new StringBuilder("📅 **" + escape(heading) + "**");
+        StringBuilder sb = new StringBuilder();
         if (bodyLines != null) {
-            for (String line : bodyLines) sb.append('\n').append(escape(line));
+            for (String line : bodyLines) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(escape(line));
+            }
         }
-        send(sb.toString());
+        sendEmbed(COLOR_PAYOUT, "📅 " + escape(heading), sb.length() == 0 ? null : sb.toString());
     }
 
     private static String medal(int rank) {
@@ -93,10 +109,16 @@ public final class Webhook {
         };
     }
 
-    private void send(String content) {
+    private void sendEmbed(int color, String title, String description) {
         String url = url();
         if (url == null) return;
-        String body = "{\"content\":\"" + jsonEscape(content) + "\","
+        StringBuilder embed = new StringBuilder("{\"color\":").append(color)
+                .append(",\"title\":\"").append(jsonEscape(title)).append('"');
+        if (description != null && !description.isBlank()) {
+            embed.append(",\"description\":\"").append(jsonEscape(description)).append('"');
+        }
+        embed.append('}');
+        String body = "{\"embeds\":[" + embed + "],"
                 + "\"allowed_mentions\":{\"parse\":[]}}";
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(10))
