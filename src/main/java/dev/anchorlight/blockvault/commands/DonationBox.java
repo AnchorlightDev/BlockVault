@@ -4,6 +4,7 @@ import dev.anchorlight.blockvault.BlockVault;
 import dev.anchorlight.blockvault.db.Database;
 import dev.anchorlight.blockvault.model.TargetEntry;
 import dev.anchorlight.blockvault.util.HeadUtil;
+import dev.anchorlight.blockvault.util.UnlockCap;
 import dev.anchorlight.blockvault.util.VaultUtil;
 import org.bukkit.Material;
 import org.bukkit.Sound;
@@ -32,8 +33,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * with whatever they want to give, then closes.
  *
  * <p>On close the menu is emptied straight away, so the items are never in two
- * places. Anything the vault doesn't take (not on the list, another edition, a
- * container with contents) goes back to the player at once. The rest is
+ * places. Shulker boxes are unpacked - their contents are donated and the
+ * empty box handed back. Anything the vault doesn't take (not on the list,
+ * another edition) goes back to the player at once. The rest is
  * written to the database one block type at a time; any type whose write fails
  * is handed back too. Nothing is destroyed unless its donation committed.
  */
@@ -161,28 +163,34 @@ public final class DonationBox implements Listener {
             return;
         }
 
+        // Unpack any shulker boxes: the contents are donated, the empty boxes go back.
+        List<ItemStack> emptiedContainers = new ArrayList<>();
+        given = SubmitCommand.unpackContainers(given, emptiedContainers);
+
         Map<TargetEntry, List<ItemStack>> byBlock = new LinkedHashMap<>();
         List<ItemStack> rejected = new ArrayList<>();
         List<ItemStack> locked = new ArrayList<>();
-        boolean hadFullContainer = false;
         for (ItemStack it : given) {
             TargetEntry entry = plugin.manifest().entry(it.getType().getKey().getKey());
             if (entry == null) {
                 rejected.add(it);
-            } else if (SubmitCommand.hasContents(it)) {
-                rejected.add(it);
-                hadFullContainer = true;
             } else if (!plugin.chapters().isOpen(entry.chapter())) {
                 locked.add(it);
             } else {
                 byBlock.computeIfAbsent(entry, k -> new ArrayList<>()).add(it);
             }
         }
+        if (!emptiedContainers.isEmpty()) {
+            giveBack(player, emptiedContainers);
+            int n = emptiedContainers.size();
+            plugin.tell(player, "§7Emptied and returned §f" + n + " §7container"
+                    + (n == 1 ? "" : "s") + " §8(contents donated).");
+        }
         if (!rejected.isEmpty()) {
             giveBack(player, rejected);
             int n = rejected.stream().mapToInt(ItemStack::getAmount).sum();
             plugin.tell(player, "§7Returned §f" + n + " §7item" + (n == 1 ? "" : "s")
-                    + " the vault doesn't collect" + (hadFullContainer ? " §8(including a container that wasn't empty)" : "") + ".");
+                    + " the vault doesn't collect.");
         }
         if (!locked.isEmpty()) {
             giveBack(player, locked);
@@ -198,6 +206,7 @@ public final class DonationBox implements Listener {
         Database db = plugin.database();
         plugin.tell(player, "§7Donating " + byBlock.size() + " kind" + (byBlock.size() == 1 ? "" : "s") + " of block…");
 
+        UnlockCap cap = UnlockCap.current(plugin);
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             Map<TargetEntry, Database.SubmitResult> results = new LinkedHashMap<>();
             for (var b : byBlock.entrySet()) {
@@ -206,16 +215,18 @@ public final class DonationBox implements Listener {
                 int firstPoints = plugin.getConfig().getInt("points." + entry.rarity(), 1);
                 boolean featured = plugin.featured().doublesUnlock(entry.material());
                 results.put(entry, db.submit(entry.material(), uuid, name, qty, firstPoints,
-                        profileJson, method, featured));
+                        profileJson, method, featured, entry.chapter(), cap));
             }
-            plugin.getServer().getScheduler().runTask(plugin, () -> finish(player, uuid, name, byBlock, results));
+            plugin.getServer().getScheduler().runTask(plugin, () -> finish(player, uuid, name, byBlock, results, cap));
         });
     }
 
     /** Main thread: hand back failures, update the wall, and summarise. */
     private void finish(Player player, UUID uuid, String name, Map<TargetEntry, List<ItemStack>> byBlock,
-                        Map<TargetEntry, Database.SubmitResult> results) {
+                        Map<TargetEntry, Database.SubmitResult> results, UnlockCap cap) {
         List<ItemStack> failed = new ArrayList<>();
+        List<ItemStack> capped = new ArrayList<>();
+        int capUsed = -1;
         List<String> unlocked = new ArrayList<>();
         int items = 0, kinds = 0, points = 0;
         String bestRarity = null;
@@ -223,6 +234,11 @@ public final class DonationBox implements Listener {
         for (var r : results.entrySet()) {
             TargetEntry entry = r.getKey();
             Database.SubmitResult res = r.getValue();
+            if (res.outcome() == Database.SubmitOutcome.CAPPED) {
+                capped.addAll(byBlock.get(entry));
+                continue;
+            }
+            if (res.capUsed() > capUsed) capUsed = res.capUsed();
             if (res.outcome() != Database.SubmitOutcome.OK) {
                 failed.addAll(byBlock.get(entry));
                 continue;
@@ -241,6 +257,15 @@ public final class DonationBox implements Listener {
             SubmitCommand.showOnWall(plugin, vaultUtil, entry, res.top());
         }
 
+        if (!capped.isEmpty()) {
+            giveBack(player, capped);
+            if (player.isOnline() && cap != null) {
+                int n = capped.stream().mapToInt(ItemStack::getAmount).sum();
+                plugin.tell(player, "§cReturned §f" + n + " §citem" + (n == 1 ? "" : "s")
+                        + " - you've unlocked " + cap.limit() + " new blocks this week, the limit."
+                        + " §7It resets " + cap.resetText() + ". Blocks already unlocked can still be donated.");
+            }
+        }
         if (!failed.isEmpty()) {
             giveBack(player, failed);
             plugin.getLogger().warning("Donation chest: " + failed.size() + " stack(s) from " + name
@@ -257,7 +282,8 @@ public final class DonationBox implements Listener {
                 String list = String.join(", ", unlocked.subList(0, Math.min(5, unlocked.size())))
                         + (unlocked.size() > 5 ? " and " + (unlocked.size() - 5) + " more" : "");
                 plugin.tell(player, "§6You unlocked " + unlocked.size() + ": §f" + list
-                        + " §7(+" + points + (points == 1 ? " point)" : " points)"));
+                        + " §7(+" + points + (points == 1 ? " point)" : " points)")
+                        + (capUsed > 0 && cap != null ? " §8" + capUsed + "/" + cap.limit() + " this week" : ""));
                 SubmitCommand.celebrate(player, bestRarity);
             } else if (kinds > 0) {
                 player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.4f);

@@ -51,10 +51,14 @@ public final class Database {
     /** Terminal read-only flag (bv_state). Once true the vault cannot reopen or accept writes. */
     private volatile boolean finished;
 
-    public enum SubmitOutcome { OK, DB_ERROR }
+    /** OK, a database failure, or refused because the donor hit the weekly unlock cap. */
+    public enum SubmitOutcome { OK, DB_ERROR, CAPPED }
 
     /** Whoever has donated the most of one block. */
     public record TopDonor(UUID uuid, String name, long quantity, String profileJson) {}
+
+    /** A pending "you lost the top spot" notice for one block, delivered on next login. */
+    public record OvertakeNotice(String material, String byName) {}
 
     /**
      * Result of a donation.
@@ -63,10 +67,13 @@ public final class Database {
      * @param points       points awarded (rarity points on a first donation, else 0)
      * @param myQuantity   the donor's running total for this block
      * @param top          the block's top donor after this donation
+     * @param capUsed      the donor's unlocks this week counting against the cap
+     *                     (including this one), or -1 if the cap didn't apply
      */
     public record SubmitResult(SubmitOutcome outcome, boolean first, int points,
-                               long myQuantity, TopDonor top) {
-        static SubmitResult error() { return new SubmitResult(SubmitOutcome.DB_ERROR, false, 0, 0, null); }
+                               long myQuantity, TopDonor top, int capUsed) {
+        static SubmitResult error() { return new SubmitResult(SubmitOutcome.DB_ERROR, false, 0, 0, null, -1); }
+        static SubmitResult capped(int used) { return new SubmitResult(SubmitOutcome.CAPPED, false, 0, 0, null, used); }
     }
 
     public Database(BlockVault plugin) {
@@ -474,10 +481,16 @@ public final class Database {
      *                       monitoring log
      * @param featuredDouble true if this block is featured this week, doubling the
      *                       first-contributor points on an unlock
+     * @param floor          the block's floor (chapter), for the unlock cap
+     * @param cap            the weekly unlock cap in force, or null for none. If
+     *                       this would be an unlock past the cap, nothing is written
+     *                       and {@link SubmitOutcome#CAPPED} is returned (the items
+     *                       must be handed back). Repeat donations are never capped.
      */
     public SubmitResult submit(String material, UUID uuid, String name, int quantity,
                                int firstPoints, String profileJson, String method,
-                               boolean featuredDouble) {
+                               boolean featuredDouble, int floor,
+                               dev.anchorlight.blockvault.util.UnlockCap cap) {
         byte[] id = toBytes(uuid);
         try (Connection c = ds.getConnection()) {
             c.setAutoCommit(false);
@@ -513,7 +526,41 @@ public final class Database {
                     if (dup.getErrorCode() != ER_DUP_ENTRY) throw dup;
                     first = false;
                 }
+                // Weekly unlock cap. The bv_contributor upsert above holds this
+                // player's row lock until commit, so their own parallel donations
+                // queue behind it and can't both slip under the limit.
+                int capUsed = -1;
+                if (first && cap != null && cap.appliesTo(floor)) {
+                    int before = 0;
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "SELECT COUNT(*) FROM bv_submission s JOIN bv_target t "
+                            + "ON t.material = s.material AND t.edition = s.edition "
+                            + "WHERE s.uuid = ? AND s.edition = ? AND s.material <> ? "
+                            + "AND t.chapter >= ? AND s.submitted_at >= NOW() - INTERVAL ? SECOND")) {
+                        ps.setBytes(1, id);
+                        ps.setString(2, edition);
+                        ps.setString(3, material);
+                        ps.setInt(4, cap.fromFloor());
+                        ps.setLong(5, cap.windowSeconds());
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (rs.next()) before = rs.getInt(1);
+                        }
+                    }
+                    if (before >= cap.limit()) {
+                        c.rollback();
+                        return SubmitResult.capped(before);
+                    }
+                    capUsed = before + 1;
+                }
                 int points = first ? unlockPoints : 0;
+
+                // Who leads this block right now, before this donation lands - to spot an overtake.
+                TopDonor overtaken = null;
+                {
+                    java.util.List<TopDonor> pre = new java.util.ArrayList<>(1);
+                    topDonorsOf(c, material, 1, pre);
+                    if (!pre.isEmpty()) overtaken = pre.get(0);
+                }
 
                 try (PreparedStatement ps = c.prepareStatement(
                         "INSERT INTO bv_donation (material,edition,uuid,quantity,last_at) "
@@ -578,10 +625,35 @@ public final class Database {
                 java.util.List<TopDonor> top = new java.util.ArrayList<>(1);
                 topDonorsOf(c, material, 1, top);
 
+                // Login overtake notices. A donation only raises this donor's tally, so the
+                // new top is always either the previous top or this donor; an overtake has
+                // happened exactly when this donor now leads and someone else led before.
+                if (!top.isEmpty() && top.get(0).uuid().equals(uuid)) {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "DELETE FROM bv_overtake_notice WHERE edition = ? AND uuid = ? AND material = ?")) {
+                        ps.setString(1, edition);
+                        ps.setBytes(2, id);
+                        ps.setString(3, material);
+                        ps.executeUpdate(); // I hold the top now: drop any stale notice for me here.
+                    }
+                    if (overtaken != null && !overtaken.uuid().equals(uuid)) {
+                        try (PreparedStatement ps = c.prepareStatement(
+                                "INSERT INTO bv_overtake_notice (edition,uuid,material,by_name,at) "
+                                + "VALUES (?,?,?,?,CURRENT_TIMESTAMP) "
+                                + "ON DUPLICATE KEY UPDATE by_name = VALUES(by_name), at = CURRENT_TIMESTAMP")) {
+                            ps.setString(1, edition);
+                            ps.setBytes(2, toBytes(overtaken.uuid()));
+                            ps.setString(3, material);
+                            ps.setString(4, name);
+                            ps.executeUpdate();
+                        }
+                    }
+                }
+
                 c.commit();
                 collected.add(material);
                 return new SubmitResult(SubmitOutcome.OK, first, points, mine,
-                        top.isEmpty() ? null : top.get(0));
+                        top.isEmpty() ? null : top.get(0), capUsed);
             } catch (SQLException e) {
                 c.rollback();
                 throw e;
@@ -591,6 +663,46 @@ public final class Database {
                     + " by " + name + ": " + e.getMessage());
             return SubmitResult.error();
         }
+    }
+
+    /**
+     * Fetch and clear the overtake notices waiting for {@code uuid} - the blocks
+     * where they lost the top spot while offline. Blocking; returns empty on any
+     * error so a login is never held up.
+     */
+    public java.util.List<OvertakeNotice> drainOvertakeNotices(UUID uuid) {
+        java.util.List<OvertakeNotice> out = new java.util.ArrayList<>();
+        byte[] id = toBytes(uuid);
+        try (Connection c = ds.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT material, by_name FROM bv_overtake_notice "
+                        + "WHERE edition = ? AND uuid = ? ORDER BY at")) {
+                    ps.setString(1, edition);
+                    ps.setBytes(2, id);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) out.add(new OvertakeNotice(rs.getString(1), rs.getString(2)));
+                    }
+                }
+                if (!out.isEmpty()) {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "DELETE FROM bv_overtake_notice WHERE edition = ? AND uuid = ?")) {
+                        ps.setString(1, edition);
+                        ps.setBytes(2, id);
+                        ps.executeUpdate();
+                    }
+                }
+                c.commit();
+            } catch (SQLException e) {
+                c.rollback();
+                throw e;
+            }
+        } catch (SQLException e) {
+            plugin.getLogger().warning("Could not load overtake notices: " + e.getMessage());
+            return java.util.List.of();
+        }
+        return out;
     }
 
     // ----------------------------------------------------------------- chapters
@@ -1651,6 +1763,23 @@ public final class Database {
             return null;
         }
         return out;
+    }
+
+    /** How many of {@code material} {@code uuid} has given this edition; 0 if none, -1 on failure. Blocking. */
+    public long myDonationOf(UUID uuid, String material) {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT quantity FROM bv_donation WHERE edition = ? AND uuid = ? AND material = ?")) {
+            ps.setString(1, edition);
+            ps.setBytes(2, toBytes(uuid));
+            ps.setString(3, material);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Math.max(0, rs.getLong(1)) : 0;
+            }
+        } catch (SQLException e) {
+            plugin.getLogger().severe("Donation lookup failed: " + e.getMessage());
+            return -1;
+        }
     }
 
     /** When the vault was last opened with /bvstart, or null if never. Blocking. */

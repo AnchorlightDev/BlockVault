@@ -1,5 +1,5 @@
 name: BlockVault
-version: '1.3.0'
+version: '1.4.0'
 main: dev.anchorlight.blockvault.BlockVault
 api-version: '26.2'
 libraries:

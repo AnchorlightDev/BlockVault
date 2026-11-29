@@ -1,6 +1,7 @@
 package dev.anchorlight.blockvault.listener;
 
 import dev.anchorlight.blockvault.BlockVault;
+import dev.anchorlight.blockvault.db.Database;
 import dev.anchorlight.blockvault.util.VaultUtil;
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.TextComponent;
@@ -60,5 +61,42 @@ public final class PlayerGuidanceListener implements Listener {
         plugin.tell(e.getPlayer(), "§7Vault progress: §e" + done + "§7/§e" + total
                 + " §7(" + pct + "%). Chapter " + plugin.chapters().current()
                 + " is the current floor. §f/bvprogress");
+
+        // If this player lost one or more top spots while away, let them know (once).
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            java.util.List<Database.OvertakeNotice> lost =
+                    plugin.database().drainOvertakeNotices(e.getPlayer().getUniqueId());
+            if (lost.isEmpty()) return;
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                if (e.getPlayer().isOnline()) sendOvertakeNotice(e.getPlayer(), lost);
+            });
+        });
+    }
+
+    /** Tell a returning player which blocks they've been overtaken on. Main thread. */
+    private void sendOvertakeNotice(Player p, java.util.List<Database.OvertakeNotice> lost) {
+        if (lost.size() == 1) {
+            Database.OvertakeNotice n = lost.get(0);
+            plugin.tell(p, "§c⚔ You've been overtaken! §f" + n.byName()
+                    + " §7now holds the top spot on §f" + prettyName(n.material())
+                    + "§7. Donate more to take it back. §8/bvsubmit");
+            return;
+        }
+        plugin.tell(p, "§c⚔ You've been overtaken on §f" + lost.size()
+                + " §cblocks while you were away:");
+        int shown = 0;
+        for (Database.OvertakeNotice n : lost) {
+            if (shown++ >= 8) {
+                plugin.tell(p, "§7  …and " + (lost.size() - 8) + " more.");
+                break;
+            }
+            plugin.tell(p, "§7  • §f" + prettyName(n.material()) + " §7— now led by §f" + n.byName());
+        }
+        plugin.tell(p, "§7Head back to the vault and donate to reclaim them. §8/bvsubmit");
+    }
+
+    private static String prettyName(String material) {
+        Material m = Material.matchMaterial(material);
+        return m != null ? VaultUtil.formatMaterialName(m) : material;
     }
 }

@@ -20,7 +20,8 @@
 # v7: discord.daily-leaderboard added.
 # v8: weekly-bonus, featured-block, monitoring added; display.label-view-range /
 #     label-brightness / label-background added.
-config-version: 8
+# v9: unlock-cap added.
+config-version: 9
 
 edition: '26.2'
 
@@ -117,6 +118,18 @@ featured-block:
   # featured, if nobody has claimed it yet.
   double-first-contributor: true
 
+# Weekly unlock cap. Each player can be first to submit (unlock) at most
+# 'per-week' blocks per week on floors 'from-floor' and up. Donating to blocks
+# someone has already unlocked is never limited, and items over the cap are
+# handed back. The week resets at 'day' and 'hour' in the 'timezone' below -
+# default Friday 8am, the same time floors drop, so each drop starts a fresh week.
+unlock-cap:
+  enabled: true
+  per-week: 20
+  from-floor: 2
+  day: FRIDAY
+  hour: 8
+
 # Collusion / item-passing monitoring. Logs every contribution (player, block,
 # amount, how it was submitted) to bv_contribution_log for staff to review with
 # /bvmonitor. Monitoring only - nothing is ever blocked automatically.
@@ -135,13 +148,13 @@ timezone: Australia/Sydney
 # already passed opens straight away - use future dates on a test server.
 # Each floor's drop time is logged at startup so you can check it.
 chapters:
-# Season 2026-27: every 8 weeks, Sundays 7pm Sydney time.
+# Season 2026-27: every 8 weeks, Fridays 8am Sydney time (Drop schedule).
   '1': { opens-at: '2026-11-07T19:00:00' }
-  '2': { opens-at: '2027-01-03T19:00:00' }
-  '3': { opens-at: '2027-02-28T19:00:00' }
-  '4': { opens-at: '2027-04-25T19:00:00' }
-  '5': { opens-at: '2027-06-20T19:00:00' }
-  '6': { opens-at: '2027-08-15T19:00:00' }
+  '2': { opens-at: '2027-01-01T08:00:00' }
+  '3': { opens-at: '2027-02-26T08:00:00' }
+  '4': { opens-at: '2027-04-23T08:00:00' }
+  '5': { opens-at: '2027-06-18T08:00:00' }
+  '6': { opens-at: '2027-08-13T08:00:00' }
 
 # Open a floor early when the floor below reaches this percentage collected.
 # 0 = off: floors open only on their opens-at date.
@@ -153,24 +166,25 @@ early-open-percent: 0
 # & colour codes. Placeholders: {done} {total} {percent} {floor}
 # {common} {uncommon} {rare} (points per rarity, from 'points' above),
 # {bonus} (points.leader-bonus), {featured} (this week's featured block, or "-"),
-# {weekly} (weekly-bonus.points-per-block), {cap} (weekly-bonus.cap-blocks).
+# {weekly} (weekly-bonus.points-per-block), {cap} (weekly-bonus.cap-blocks),
+# {unlockcap} (unlock-cap.per-week).
 info-board:
   enabled: true
   # Text size (1.0 = normal).
   scale: 0.6
   lines:
     - "&6&lThe Block Vault"
-    - "&7One of every block in Minecraft, collected together."
+    - "&7Collect one of every block in Minecraft, together."
     - ""
-    - "&f1. &7First to give a block &funlocks it &7and earns points"
+    - "&f1. &7Bring a block the vault doesn't have yet &f-> you unlock it &7+ points"
     - "&aCommon {common} &8· &9Uncommon {uncommon} &8· &dRare {rare}"
-    - "&f2. &7Give the most &7-> your head on its niche + a weekly bonus"
-    - "&f3. &7Only open floors take blocks"
+    - "&f2. &7Keep giving any block &f-> &7give the most to be its &ftop contributor"
+    - "&f3. &7Top contributors earn &f{weekly} pts &7a block every Friday &8(up to {cap} blocks)"
+    - "&f4. &7New floors open through the season &8· &7from floor 2, max &f{unlockcap} &7unlocks a week"
     - ""
     - "&e&lThis week &8· &fFeatured block: &b{featured} &7(double points)"
-    - "&7Top contributors earn &f{weekly} pts &7a block every Friday &8(up to {cap} blocks)"
     - ""
-    - "&f/bvsubmit &8· &f/bvblocks &8· &f/bvfind &8· &f/bvme"
+    - "&f/bvsubmit &7donate &8· &f/bvcheck &7what you can give &8· &f/bvme &7your stats"
     - "&6{done} &7/ &6{total} &7blocks collected &8({percent}%)"
 
 # Optional Discord webhook for rare submissions and chapter unlocks.
