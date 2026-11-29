@@ -5,7 +5,7 @@ All notable changes to BlockVault are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.4.0] - 2026-11-14
+## [1.4.0] - 2026-11-29
 
 ### Added
 
@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributor, weekly Friday bonus, featured block and the weekly unlock limit.
   New `{unlockcap}` placeholder. The live server keeps its own `info-board` lines,
   so copy the new ones across.
+
+- **Discord posts are now rich embeds.** Rare donations, featured-block picks,
+  chapter open/complete, season finish, the daily leaderboard and the weekly payout
+  are each sent as a colour-coded embed with a title and body instead of a plain
+  text line. No config change; the existing `discord.webhook-url` is used as before.
 
 ## [1.3.0] - 2026-11-12
 
@@ -213,5 +218,8 @@ donor head appears on the shelf, and six themed floors unlock over the season.
 - **Persistence.** MySQL/MariaDB schema applied on boot, HikariCP connection
   pooling, and audit logging of submissions and admin actions.
 
+[1.4.0]: https://github.com/AnchorlightDev/BlockVault/releases/tag/v1.4.0
+[1.3.0]: https://github.com/AnchorlightDev/BlockVault/releases/tag/v1.3.0
+[1.2.0]: https://github.com/AnchorlightDev/BlockVault/releases/tag/v1.2.0
 [1.1.0]: https://github.com/AnchorlightDev/BlockVault/releases/tag/v1.1.0
 [1.0.0]: https://github.com/AnchorlightDev/BlockVault/releases/tag/v1.0.0
